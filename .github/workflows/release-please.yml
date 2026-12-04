@@ -46,10 +46,18 @@ jobs:
         run: |
           set -euo pipefail
 
-          # 起点：本分支上最近一次版本提交。只看 HEAD 的祖先链（不加 --all），
-          # 这样 promote 产生的 main 分支副本不会被误当成独立的发布点。
-          # 取不到就用全部历史，让首次发布能看到已有提交。
-          last_sha="$(git log --format=%H --grep='^chore(\([^)]*\))\?: release ' -1 HEAD || true)"
+          # 起点：本分支上最近一次「版本提交」。
+          #
+          # 两个限制缺一不可：
+          #   * --no-merges：合并版本 PR 时若用的是 merge commit，其标题是
+          #     "Merge pull request #N from ..."，正文里虽然含 "release X.Y.Z"，
+          #     git log --grep 仍会命中它，于是把它当成发布点、区间变成空、
+          #     误判为无需发版（真实发生过：v0.1.0 因此没打上 tag）。
+          #   * 精确前缀 ^chore([scope]): release：避免被 "chore: release notes"、
+          #     "fix: release the lock" 这类无关提交误匹配。
+          # 只看 HEAD 的祖先链（不加 --all），promote 在 main 上的副本不算独立发布点。
+          last_sha="$(git log --no-merges --format=%H \
+            --grep='^chore(\([^)]*\))\?: release [0-9]' -1 HEAD || true)"
           if [ -n "$last_sha" ]; then
             range="${last_sha}..HEAD"
             echo "起点：上次版本提交 $last_sha（$(git log -1 --format=%s "$last_sha")）"
@@ -58,10 +66,16 @@ jobs:
             echo "本分支还没有版本提交，本次按首次发布处理。"
           fi
 
-          # squash 合并让 PR 标题成为提交标题，因此这里读的就是 PR 标题。
+          # --no-merges：只看真实的功能提交。合并提交由 PR 流程产生，
+          # 其标题不是 conventional commit，计进来只会干扰判定。
           commits="$(git log --no-merges --pretty=format:'%s' $range || true)"
           count="$(printf '%s\n' "$commits" | grep -c . || true)"
           echo "自 $range 起共 $count 个提交"
+
+          # 版本提交自身（squash 后标题为 chore(dev): release X.Y.Z）不计入，
+          # 否则每次发版都会被自己再触发一次。
+          commits="$(printf '%s\n' "$commits" \
+            | grep -vE '^chore(\([^)]*\))?: release [0-9]' || true)"
 
           # feat/fix/perf 记 ${type}/${type}(scope)/${type}!/${type}(scope)!。
           # perf 单独发版是约定俗成的做法（release-please 默认也算 patch）。
