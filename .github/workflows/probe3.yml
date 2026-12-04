@@ -1,9 +1,0 @@
-name: probe3
-on:
-  pull_request:
-    types: [synchronize]
-jobs:
-  t:
-    runs-on: ubuntu-latest
-    steps:
-      - run: echo "probe3 pull_request ran"
