@@ -1,0 +1,57 @@
+name: release-please
+
+# dev 是集成分支：功能 PR 合入 dev，release-please 在 dev 上累计一个版本 PR（draft），
+# 你手动合并它才产生 tag 与 GitHub Release。
+#
+# target-branch 必须是 dev：release-please 把版本 PR 的 base 直接写死成它运行的那条
+# 分支（release-please 源码 manifest.ts 里 baseBranchName = this.targetBranch），
+# 所以版本 PR 的 base 是 dev，而不是 main。dev -> main 的落地由 promote.yml 负责。
+on:
+  push:
+    branches: [dev]
+
+# 版本 PR 的维护必须串行：两次并发运行会各自算出版本并互相 force-push。
+concurrency:
+  group: release-please-dev
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write        # 给版本 PR 打 autorelease: pending 标签走的是 issues API
+  pull-requests: write
+
+jobs:
+  release-please:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Run release-please
+        id: release
+        uses: googleapis/release-please-action@v5
+        with:
+          # 用 GITHUB_TOKEN 创建的 PR 不会触发其他 workflow（GitHub 的递归保护），
+          # 所以版本 PR 上跑不了 CI。配一个 PAT 或 GitHub App token 作为
+          # RELEASE_PLEASE_TOKEN 可绕开；不配也能跑，只是版本 PR 没有状态检查。
+          #
+          # 若 main 配置了 required status checks，则必须配这个 token：
+          # 否则 promote.yml 开的 PR 永远等不到检查，auto-merge 会一直挂着。
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
+          target-branch: dev
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+      - name: Report
+        env:
+          PRS_CREATED: ${{ steps.release.outputs.prs_created }}
+          RELEASE_CREATED: ${{ steps.release.outputs.release_created }}
+          TAG_NAME: ${{ steps.release.outputs.tag_name }}
+        run: |
+          set -euo pipefail
+          if [ "$PRS_CREATED" = "true" ]; then
+            echo "::notice::版本 PR 已开/已更新（base=dev，draft）。合并它即产生 tag。"
+          fi
+          if [ "$RELEASE_CREATED" = "true" ]; then
+            echo "::notice::已发布 $TAG_NAME，promote workflow 会把 dev 提升到 main。"
+          fi
+          if [ "$PRS_CREATED" != "true" ] && [ "$RELEASE_CREATED" != "true" ]; then
+            echo "::notice::dev 上没有新的 feat/fix/breaking 提交，本次无需动作。"
+          fi
