@@ -2,7 +2,7 @@ name: pr-labels
 
 # 两件事：
 #   1. 校验 PR 标题符合 Conventional Commits（feat / fix / chore ...）；
-#   2. 按标题类型给 PR 打 `type: <type>` 标签，并把过期的同类标签摘掉。
+#   2. 按标题类型给 PR 打标签（feat / fix / ...，不加 `type: ` 前缀），并把过期的同类标签摘掉。
 #
 # 用 pull_request 而不是 pull_request_target。原本为让 fork PR 也能打标签而选了
 # target，但该事件在本仓库上无法启动：GitHub 对每次 target 运行都直接返回
@@ -50,7 +50,7 @@ jobs:
             revert
           requireScope: false
 
-      # 标题被编辑（edited）时这里会重新跑一遍，把旧的 `type: xxx` 换成新的。
+      # 标题被编辑（edited）时这里会重新跑一遍，把旧的类型标签换成新的。
       - name: Apply type label
         uses: actions/github-script@v9
         with:
@@ -87,7 +87,8 @@ jobs:
               return;
             }
 
-            const desired = `type: ${type}`;
+            // 标签名直接用类型本身（feat / fix / ...），不加 `type: ` 前缀。
+            const desired = type;
 
             // 标签按需创建，省掉手工预建 11 个标签。
             try {
@@ -104,7 +105,12 @@ jobs:
             }
 
             const current = (pr.labels || []).map((label) => label.name);
-            const managed = new Set(Object.keys(TYPES).map((name) => `type: ${name}`));
+            // 同时管旧命名：早期版本打过 `type: feat` 这类标签，编辑标题时
+            // 也要把它们清掉，避免新旧两种命名并存。
+            const managed = new Set([
+              ...Object.keys(TYPES),
+              ...Object.keys(TYPES).map((name) => `type: ${name}`),
+            ]);
 
             for (const name of current) {
               if (managed.has(name) && name !== desired) {
