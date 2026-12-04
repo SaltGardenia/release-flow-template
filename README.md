@@ -1,51 +1,59 @@
 # release-flow-template
 
-一条基于 **dev 集成分支 + release-please** 的自动化发版流水线。功能 PR 全部合入 `dev`，
-机器人累积一个版本 PR；合并版本 PR 后自动打 tag、建 Release，并把 `dev` 的提升提交到 `main`。
+An automated release pipeline built on a **dev integration branch + release-please**.
+Feature PRs all merge into `dev`; the bot accumulates one release PR. Merging the
+release PR tags the version, creates a GitHub Release, and promotes `dev` into `main`.
 
-本文件从**仓库管理员视角**说明：流程怎么走、模板建仓后必须补哪些配置、分支保护怎么配。
+This document is written from the **repository administrator's point of view**: how the
+flow works, what a repository created from this template must configure, and how to set
+up branch protection.
+
+中文版见 [README.zh-CN.md](README.zh-CN.md).
 
 ---
 
-## 1. 流程总览
+## 1. Flow overview
 
 ```
- 功能 PR ──squash──┐
- 功能 PR ──squash──┼──▶  dev  ──▶  版本 PR (draft, base=dev)  ──┬──▶  tag vX.Y.Z + Release
- 功能 PR ──squash──┘   ▲          chore(dev): release X.Y.Z    │
-                       │                                        │
-                       │                                        └──▶  提升 PR (dev → main)
-                       └──────────── 开发者继续提交 ◀────────────────────┘
+ feature PR ──squash──┐
+ feature PR ──squash──┼──▶  dev  ──▶  release PR (draft, base=dev)  ──┬──▶  tag vX.Y.Z + Release
+ feature PR ──squash──┘   ▲          chore(dev): release X.Y.Z       │
+                          │                                          │
+                          │                                          └──▶  promotion PR (dev → main)
+                          └──────────── developers keep pushing ◀──────────┘
 ```
 
-| 阶段 | 触发 | 谁来做 |
+| Stage | Trigger | Handled by |
 |---|---|---|
-| 打标签 | 对 `dev` 提 PR | `pr-labels.yml` 自动打 `type: <type>` |
-| 累积版本 PR | push 到 `dev` | `release-please.yml` 维护 draft 版本 PR |
-| 发版 | 合并版本 PR | 同上 → release-please 打 tag + 建 Release |
-| 落地 main | 版本 PR 合并后 | `promote.yml` 自动开 `dev → main` PR 并合并 |
+| Labeling | PR opened against `dev` | `pr-labels.yml` applies `type: <type>` |
+| Accumulating a release PR | push to `dev` | `release-please.yml` maintains a draft release PR |
+| Releasing | merging the release PR | Same workflow → release-please tags + creates GitHub Release |
+| Landing on main | after the release PR merges | `promote.yml` opens a `dev → main` PR and merges it |
 
-### 关键设计约束
+### Key design constraints
 
-- **版本号只由 PR 标题推导。** 所有 PR 必须用 Conventional Commits 标题
-  （`feat` / `fix` / `perf` / `docs` / `chore` / `build` / `ci` / `refactor` / `style` / `test` / `revert`）。
-  因此 `dev` 必须**只允许 squash 合并**，让 PR 标题成为 commit 标题。
-- **只有 feat / fix / perf / `!` / `BREAKING CHANGE` 会发版。**
-  `docs`、`chore` 等只进 release notes，不单独触发版本 PR。
-- **`dev → main` 必须用 merge commit。** squash 会让两条历史彻底分叉，
-  下一轮提升时两边的 `version.txt` 无法对齐，合并直接冲突，流程卡死。
-- **`main` 上不允许直接提交。** 任何绕过 `dev` 的提交都会让提升守卫拒绝自动合并
-  （见 §4 的分叉保护）。
+- **Versions are derived from PR titles only.** Every PR must use a Conventional Commits
+  title (`feat` / `fix` / `perf` / `docs` / `chore` / `build` / `ci` / `refactor` /
+  `style` / `test` / `revert`). This is why `dev` must **only allow squash merges**,
+  so the PR title becomes the commit title.
+- **Only feat / fix / perf / `!` / `BREAKING CHANGE` produce a release.** `docs`, `chore`
+  and friends appear in release notes but never trigger a release PR on their own.
+- **`dev → main` must use a merge commit.** Squashing would fork the two histories
+  completely; on the next promotion `version.txt` cannot be reconciled and the merge
+  conflicts, stalling the pipeline.
+- **No direct commits to `main`.** Any commit that bypasses `dev` makes the promotion
+  guard refuse to auto-merge (see §4, divergence protection).
 
 ---
 
-## 2. 模板建仓后必须完成的配置
+## 2. Configuration a new repository must apply
 
-用本模板创建仓库后，**下面每一项不做，流程都跑不通**。建议按顺序执行。
+Every item below is required — skip one and the pipeline will not work. Apply them in order.
 
-### 2.1 开启 Actions 写权限（必须）
+### 2.1 Enable Actions write permission (required)
 
-仓库默认只给 `GITHUB_TOKEN` 读权限，release-please 会因此无法建 PR：
+Repositories grant `GITHUB_TOKEN` read-only access by default, which prevents
+release-please from opening PRs:
 
 ```sh
 gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow --input - <<'EOF'
@@ -53,53 +61,58 @@ gh api -X PUT repos/<owner>/<repo>/actions/permissions/workflow --input - <<'EOF
 EOF
 ```
 
-不做会报错：`GitHub Actions is not permitted to create or approve pull requests`。
+Otherwise you will see:
+`GitHub Actions is not permitted to create or approve pull requests`.
 
-### 2.2 创建 `dev` 分支（必须）
+### 2.2 Create the `dev` branch (required)
 
-模板只带 `main`。首个版本 PR 基于 `dev`，缺这个分支整个流程不会启动：
+The template only ships `main`. The first release PR is based on `dev`; without that
+branch the pipeline never starts:
 
 ```sh
 git checkout -b dev main && git push -u origin dev
 ```
 
-### 2.3 退出模板模式（必须，仅新建仓库时）
+### 2.3 Leave template mode (required, new repositories only)
 
-本模板仓库带着一个 `.template-mode` 标记文件，处于**模板模式**：
+This template repository carries a `.template-mode` marker file and therefore sits in
+**template mode**:
 
-- `version.txt` 与 `.release-please-manifest.json` 长期固定在 `0.0.0`
-- 不发版、不打 tag、不把 `dev` 提升到 `main`
+- `version.txt` and `.release-please-manifest.json` are pinned to `0.0.0`
+- Nothing is released, tagged, or promoted to `main`
 
-这样用模板新建的仓库拿到的就是干净的 `0.0.0` 起点，不会因为模板仓库自身
-发布过版本而报错：
+That is what lets a repository created from this template start from a clean `0.0.0`,
+instead of failing because the template repository itself has published versions:
 
 ```
 release-please failed: Invalid previous_tag parameter
 ```
 
-新建仓库后，删掉该文件并提交到 `dev` 即可启用发版：
+In your new repository, delete the marker and commit it to `dev` to enable releases:
 
 ```sh
 git rm .template-mode
 git commit -m "chore: leave template mode"
 ```
 
-首个版本由 `release-please-config.json` 的 `initial-version` 决定（默认 `0.1.0`）。
+The first version is determined by `initial-version` in `release-please-config.json`
+(`0.1.0` by default).
 
-> **为什么不能只把版本号改成 0.0.0 了事**：`version.txt` 和 manifest 记录的是
-> 「这条分支上最后一个已发布版本」。如果仓库已经有过 tag，却把 manifest 改成
-> `0.0.0`，release-please 会拿 `0.0.0` 去比对所有 tag，全部对不上，于是判定
-> 「从未发布」并重新从 `initial-version` 推算，最终与已存在的 tag 冲突、打 tag 失败。
-> 因此「固定 0.0.0」必须和「停止发版」同时成立，这正是模板模式的用途。
+> **Why changing the version number alone is not enough**: `version.txt` and the manifest
+> record *the last version published on this branch*. If a repository already has tags but
+> the manifest says `0.0.0`, release-please compares `0.0.0` against every tag, finds no
+> match, concludes that nothing was ever released, recomputes from `initial-version`, and
+> then collides with an existing tag — the tag push fails. Pinning `0.0.0` therefore
+> requires stopping releases at the same time, which is exactly what template mode does.
 
-### 2.4 合并策略（必须）
+### 2.4 Merge strategy (required)
 
-| 设置 | 值 | 原因 |
+| Setting | Value | Why |
 |---|---|---|
-| Allow squash merging | **开启** | `dev` 唯一允许的合并方式 |
-| Allow merge commits | **开启** | `dev → main` 的提升需要 |
-| Allow rebase merging | 建议关闭 | 避免破坏「PR 标题即提交标题」的假设 |
-| Allow auto-merge | **关闭** | 见下方说明 |
+| Allow squash merging | **on** | The only merge method `dev` accepts |
+| Allow merge commits | **on** | Required for `dev → main` promotion |
+| Allow rebase merging | off (recommended) | Keeps the "PR title is the commit title" assumption intact |
+| Allow auto-merge | **off** | See the note below |
 
 ```sh
 gh api -X PATCH repos/<owner>/<repo> --input - <<'EOF'
@@ -107,27 +120,32 @@ gh api -X PATCH repos/<owner>/<repo> --input - <<'EOF'
 EOF
 ```
 
-> **为什么必须关闭 auto-merge**：release-please 创建的版本 PR 是 **draft**，
-> 「人工合并版本 PR」正是发版信号。一旦开启仓库级 auto-merge，draft 版本 PR 会被
-> 自动转正并合并，发版时机脱离人工控制。`promote.yml` 自己会为提升 PR 调用
-> `--auto --merge`，失败时自动回退为直接合并，不依赖仓库级开关。
+> **Why auto-merge must stay off**: the release PR created by release-please is a
+> **draft**, and merging it by hand *is* the release signal. With repository-level
+> auto-merge enabled, the draft release PR is marked ready and merged automatically,
+> taking release timing out of human control. `promote.yml` asks for `--auto --merge` on
+> its own promotion PR and falls back to a direct merge if that is unavailable, so it
+> does not depend on the repository-level switch.
 
-### 2.5 可选：使用 App Token
+### 2.5 Optional: use an App token
 
-默认使用 `GITHUB_TOKEN`。它创建的 PR **不会触发其他 workflow**（GitHub 递归保护），
-因此版本 PR 上跑不了 CI。若 `main` 配了必须通过的状态检查，提升 PR 会永远等不到
-CI，必须换成 PAT 或 GitHub App token：
+By default the workflows use `GITHUB_TOKEN`. PRs created with it **do not trigger other
+workflows** (GitHub's recursion guard), so CI cannot run on the release PR. If `main`
+requires status checks, the promotion PR will wait forever; switch to a PAT or a GitHub
+App token:
 
 ```sh
 gh secret set RELEASE_PLEASE_TOKEN --body "<token>"
 ```
 
-工作流里已是 `secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN`，配了就自动生效。
+The workflows already read `secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN`, so
+setting it is enough.
 
-### 2.6 可选：同步 package.json 版本
+### 2.6 Optional: keep package.json in sync
 
-`package.json` 的 `version` 不在 release-please 的更新范围内。若项目有 `package.json`，
-把它加进 `release-please-config.json` 的 `extra-files`，否则它会与 `version.txt` 逐渐不一致：
+The `version` field in `package.json` is not updated by release-please. If your project
+has one, add it to `extra-files` in `release-please-config.json`, otherwise it will drift
+away from `version.txt`:
 
 ```json
 "extra-files": [
@@ -137,11 +155,11 @@ gh secret set RELEASE_PLEASE_TOKEN --body "<token>"
 
 ---
 
-## 3. 分支保护规则建议
+## 3. Recommended branch protection
 
-两张表对应两条分支的不同职责：`dev` 管质量，`main` 管稳定性。
+The two branches have different jobs: `dev` guards quality, `main` guards stability.
 
-### 3.1 `dev`：只允许 squash、必须走 PR
+### 3.1 `dev`: squash only, must go through a PR
 
 ```sh
 gh api -X POST repos/<owner>/<repo>/rulesets --input - <<'EOF'
@@ -165,17 +183,17 @@ gh api -X POST repos/<owner>/<repo>/rulesets --input - <<'EOF'
 EOF
 ```
 
-| 规则 | 作用 |
+| Rule | Effect |
 |---|---|
-| `pull_request` + `allowed_merge_methods: ["squash"]` | 强制 PR 标题成为提交标题，版本号才能推导 |
-| `deletion` | 禁止删除集成分支 |
-| `non_fast_forward` | 禁止 force-push 覆盖历史 |
-| `required_approving_review_count` | 单人仓库设 `0`；有协作者时建议 `1` |
+| `pull_request` + `allowed_merge_methods: ["squash"]` | Makes the PR title the commit title, so versions can be derived |
+| `deletion` | Prevents deleting the integration branch |
+| `non_fast_forward` | Blocks force-pushes that rewrite history |
+| `required_approving_review_count` | `0` for a solo repository; `1` once you have collaborators |
 
-**不要**在这里配 required status checks，除非项目确实有 CI 工作流——否则每个 PR
-都会永久卡在等待检查上。
+**Do not** add required status checks here unless the project really has CI workflows —
+otherwise every PR waits forever for checks that will never appear.
 
-### 3.2 `main`：禁止直接提交，只接受提升 PR
+### 3.2 `main`: no direct commits, promotion PRs only
 
 ```sh
 gh api -X POST repos/<owner>/<repo>/rulesets --input - <<'EOF'
@@ -199,75 +217,81 @@ gh api -X POST repos/<owner>/<repo>/rulesets --input - <<'EOF'
 EOF
 ```
 
-| 规则 | 作用 |
+| Rule | Effect |
 |---|---|
-| `allowed_merge_methods: ["merge"]` | **必须**，提升 PR 靠 merge commit 落地 |
-| `deletion` / `non_fast_forward` | 保护发布分支 |
-| 不限定 `required_reviewers` | 提升 PR 由机器人创建，需保证它能合并 |
+| `allowed_merge_methods: ["merge"]` | **Required** — the promotion PR lands via a merge commit |
+| `deletion` / `non_fast_forward` | Protects the release branch |
+| No `required_reviewers` | The promotion PR is opened by a bot; make sure it can merge |
 
-> `main` 的 ruleset 用 `~DEFAULT_BRANCH` 而不是写死 `refs/heads/main`，
-> 这样默认分支持久有效，不受改名影响。
+> The `main` ruleset uses `~DEFAULT_BRANCH` instead of a hard-coded `refs/heads/main`,
+> so it keeps working if the default branch is ever renamed.
 
-### 3.3 两条分支都不应启用的规则
+### 3.3 Rules to avoid on both branches
 
-- **Require linear history**：与 `main` 的 merge commit 提升冲突，直接导致流程失败。
-- **Require status checks（无 CI 时）**：等于永久锁死，PR 永远等不到检查。
-
----
-
-## 4. 分叉保护：流程什么时候会主动停下来
-
-`promote.yml` 在自动合并前会做一次**试合并**（`git merge-tree`，不落地、不改工作区）：
-
-- 如果「`main` 并入 `dev`」的结果与 `dev` 当前树一致 → 说明 `main` 上没有 `dev`
-  缺失的内容，可以安全提升。
-- 否则**主动失败**并列出 `main` 独有的提交。典型场景：有人直接 hotfix 到 `main`。
-
-遇到这种情况的处理方式：把 `main` 上的改动 cherry-pick 回 `dev`（或把 `main` 合并进
-`dev`）后重跑，**不要**去掉守卫。
-
-> 这里用试合并而不是 `is-ancestor` 或三点 diff：每次提升都会在 `main` 上新增一个
-> merge commit，ancestry 判断第二轮就会误拦；squash 提升后三点 diff 也会误报。
+- **Require linear history**: conflicts with the merge-commit promotion on `main` and
+  breaks the pipeline outright.
+- **Require status checks (when there is no CI)**: equivalent to a permanent lock — PRs
+  never receive the checks they are waiting for.
 
 ---
 
-## 5. 日常操作速查
+## 4. Divergence protection: when the flow stops on purpose
+
+Before merging automatically, `promote.yml` performs a **trial merge**
+(`git merge-tree` — it does not touch the working tree):
+
+- If merging `main` into `dev` yields the same tree as `dev` currently has, then `main`
+  holds nothing that `dev` lacks and the promotion is safe.
+- Otherwise the job **fails on purpose** and lists the commits that only `main` has. The
+  typical case is a hotfix committed straight to `main`.
+
+To recover, cherry-pick those changes back into `dev` (or merge `main` into `dev`) and
+re-run. **Do not** remove the guard.
+
+> This uses a trial merge rather than `is-ancestor` or a three-dot diff: every promotion
+> adds a merge commit to `main`, so an ancestry check misjudges from the second cycle on,
+> and a three-dot diff misfires after a squash promotion.
+
+---
+
+## 5. Day-to-day cheat sheet
 
 ```sh
-# 1. 功能开发：从 dev 切分支，PR 标题用 Conventional Commits
+# 1. Development: branch from dev, use a Conventional Commits title
 git checkout dev && git pull && git checkout -b feat/my-change
-# ... 提交 ...
+# ... commit ...
 gh pr create --base dev --title "feat(scope): description"
 
-# 2. 合并 PR（必须 squash）
+# 2. Merge the PR (squash only)
 gh pr merge <pr> --squash
 
-# 3. 发版：把版本 PR（draft）标记为 Ready for review，然后合并
-#    合并后自动完成：打 tag → 建 Release → 提升 dev 到 main
+# 3. Release: mark the draft release PR "Ready for review", then merge it
+#    Merging does the rest: tag → Release → promote dev to main
 
-# 4. 验证
+# 4. Verify
 gh release view v<version>
 git log --oneline -5 main
 ```
 
-### 常见现象
+### Common symptoms
 
-| 现象 | 原因 |
+| Symptom | Cause |
 |---|---|
-| 没有出现版本 PR | `dev` 上只有 docs/chore 等提交，属预期 |
-| 什么都不发布、也不提升 | 仓库仍在模板模式，`.template-mode` 存在（见 §2.3） |
-| 版本 PR 合并后没有 tag | 版本文件与已发布 tag 不一致，见 §2.3 的说明 |
-| PR 拿不到 `type:` 标签 | PR 标题不符合 Conventional Commits |
-| 提升 PR 没有自动合并 | `main` 禁止 merge commit，或存在无法通过的状态检查 |
-| 提升失败并列出 main 独有提交 | 走 §4 的分叉保护 |
+| No release PR appears | `dev` only received docs/chore commits — expected |
+| Nothing is released or promoted | The repository is still in template mode (`.template-mode` exists), see §2.3 |
+| No tag after merging the release PR | Version files disagree with published tags, see the note in §2.3 |
+| PR gets no `type:` label | The PR title is not a Conventional Commit |
+| The promotion PR does not auto-merge | `main` forbids merge commits, or requires checks that cannot pass |
+| Promotion fails and lists main-only commits | Divergence protection, see §4 |
 
 ---
 
-## 6. 已知限制
+## 6. Known limitations
 
-- **来自 fork 的 PR 无法自动打标签。** `pr-labels.yml` 使用 `pull_request` 事件，
-  fork PR 只拿到只读 token。同仓库分支不受影响。若必须支持 fork，需改用
-  `pull_request_target`，但请先确认该事件在目标仓库能正常启动——它曾在部分仓库上
-  直接返回 `startup_failure`（0 job、无日志）。
-- **版本号只能靠标题推导。** 错误的 PR 标题会产生错误的版本号；若已合并，可用
-  `Release-As: X.Y.Z` footer 指定下一次版本。
+- **PRs from forks cannot be labeled automatically.** `pr-labels.yml` uses the
+  `pull_request` event, and fork PRs only receive a read-only token. Branches in the same
+  repository are unaffected. Supporting forks would require `pull_request_target`, but
+  verify first that the event starts in the target repository — it has returned
+  `startup_failure` (zero jobs, no logs) on some repositories.
+- **Versions come from titles alone.** A wrong PR title yields a wrong version; if it has
+  already merged, use a `Release-As: X.Y.Z` footer to pin the next version.
