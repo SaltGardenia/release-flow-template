@@ -46,13 +46,34 @@ jobs:
         run: |
           set -euo pipefail
 
+          # release-please 在这里承担两项职责，缺一不可：
+          #   (a) 开/更新版本 PR —— 需要 dev 上有 feat/fix/perf 之类的新提交；
+          #   (b) 把刚合并的版本 PR 兑现成 tag + GitHub Release —— 此时 dev 上
+          #       没有任何新提交，只有一个刚写入的 version.txt。
+          # 只判 (a) 会把 (b) 一起挡掉：版本 PR 合并后区间为空、跳过 release-please，
+          # tag 永远打不出来。所以两件事任一成立都要放行。
+
+          # ---- (b) 版本 PR 刚合并：本次 push 改动了 version.txt ----
+          before="${{ github.event.before }}"
+          after="${{ github.sha }}"
+          if printf '%s' "$before" | grep -qE '^[0-9a-f]{40}$' \
+             && ! printf '%s' "$before" | grep -qE '^0+$'; then
+            if ! git diff --quiet "$before" "$after" -- version.txt; then
+              echo "should_release=true" >> "$GITHUB_OUTPUT"
+              echo "version.txt 在本次 push 中变为 $(cat version.txt)：有版本 PR 刚合并，需要打 tag。"
+              exit 0
+            fi
+          fi
+
+          # ---- (a) 有没有值得开新版本 PR 的提交 ----
+          #
           # 起点：本分支上最近一次「版本提交」。
           #
           # 两个限制缺一不可：
           #   * --no-merges：合并版本 PR 时若用的是 merge commit，其标题是
           #     "Merge pull request #N from ..."，正文里虽然含 "release X.Y.Z"，
           #     git log --grep 仍会命中它，于是把它当成发布点、区间变成空、
-          #     误判为无需发版（真实发生过：v0.1.0 因此没打上 tag）。
+          #     误判为无需发版。
           #   * 精确前缀 ^chore([scope]): release：避免被 "chore: release notes"、
           #     "fix: release the lock" 这类无关提交误匹配。
           # 只看 HEAD 的祖先链（不加 --all），promote 在 main 上的副本不算独立发布点。
