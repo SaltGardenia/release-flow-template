@@ -4,15 +4,20 @@ name: pr-labels
 #   1. 校验 PR 标题符合 Conventional Commits（feat / fix / chore ...）；
 #   2. 按标题类型给 PR 打 `type: <type>` 标签，并把过期的同类标签摘掉。
 #
-# 为什么用 pull_request_target：只有它能让来自 fork 的 PR 也拿到可写 token，
-# 从而给别人的 PR 打标签。它之所以安全，靠的是下面三条纪律，而不是靠收窄 permissions：
-#   * 不 checkout、不执行 PR 里的任何代码 —— 标题只从事件 payload 读；
-#   * 只用 GITHUB_TOKEN，不引入任何额外 secret（不要加 secrets: inherit）；
-#   * 标题作为运行时数据交给脚本处理，绝不拼进 ${{ }} 表达式再当代码执行。
+# 用 pull_request 而不是 pull_request_target。原本为让 fork PR 也能打标签而选了
+# target，但该事件在本仓库上无法启动：GitHub 对每次 target 运行都直接返回
+# startup_failure（0 job、无日志），连只含 `echo` 的最小 workflow 也一样，而同样
+# 仓库上的 push / pull_request 均正常。实测确认后改为 pull_request。
+#
+# 代价：来自 fork 的 PR 只拿到只读 token，打标签会失败。同仓库分支的 PR 不受影响。
+# 若将来需要支持 fork PR，改用 pull_request_target 前必须先确认它有权限。
+#
+# 仍然不 checkout、不执行 PR 里的任何代码：标题只从事件 payload 读，
+# 作为普通字符串交给脚本处理，绝不拼进 ${{ }} 表达式当代码执行。
 #
 # 只在 base 为 dev 时运行：dev 是唯一需要靠 PR 标题推导版本号的分支。
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, edited, reopened, synchronize]
     branches: [dev]
 
