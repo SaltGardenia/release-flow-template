@@ -31,7 +31,25 @@ jobs:
           # 需要 main 的历史与 tag，所以不要浅克隆。
           fetch-depth: 0
 
+      # 模板模式：.template-mode 存在时本仓库只维护流程本身，不发版、不提升。
+      # 与 release-please.yml 的 guard-template-mode 保持一致。
+      # workflow_dispatch 视为显式要求，跳过此检查以便手动验证。
+      - name: Skip in template mode
+        id: mode
+        run: |
+          set -euo pipefail
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "手动触发，忽略模板模式。"
+            exit 0
+          fi
+          if [ -f .template-mode ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::本仓库处于模板模式（.template-mode 存在），跳过提升。"
+          fi
+
       - name: Detect release commit
+        if: steps.mode.outputs.skip != 'true'
         id: detect
         env:
           BEFORE: ${{ github.event.before }}
@@ -62,7 +80,7 @@ jobs:
           fi
 
       - name: Open promotion pull request
-        if: steps.detect.outputs.is_release == 'true'
+        if: steps.mode.outputs.skip != 'true' && steps.detect.outputs.is_release == 'true'
         id: pr
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
@@ -142,7 +160,7 @@ jobs:
           echo "needs_pr=true" >> "$GITHUB_OUTPUT"
 
       - name: Merge promotion pull request
-        if: steps.pr.outputs.needs_pr == 'true'
+        if: steps.mode.outputs.skip != 'true' && steps.pr.outputs.needs_pr == 'true'
         env:
           GH_TOKEN: ${{ secrets.RELEASE_PLEASE_TOKEN || secrets.GITHUB_TOKEN }}
           NUMBER: ${{ steps.pr.outputs.number }}
