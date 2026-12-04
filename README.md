@@ -63,24 +63,34 @@ EOF
 git checkout -b dev main && git push -u origin dev
 ```
 
-### 2.3 把版本文件归零（必须，仅新建仓库时）
+### 2.3 退出模板模式（必须，仅新建仓库时）
 
-模板仓库自身已经发过版，`.release-please-manifest.json` 和 `version.txt` 带着
-**模板当前的版本号**，而新仓库**没有对应的 tag**。release-please 会拿不存在的
-`previous_tag` 调用 GitHub API 并失败：
+本模板仓库带着一个 `.template-mode` 标记文件，处于**模板模式**：
+
+- `version.txt` 与 `.release-please-manifest.json` 长期固定在 `0.0.0`
+- 不发版、不打 tag、不把 `dev` 提升到 `main`
+
+这样用模板新建的仓库拿到的就是干净的 `0.0.0` 起点，不会因为模板仓库自身
+发布过版本而报错：
 
 ```
 release-please failed: Invalid previous_tag parameter
 ```
 
-新仓库首次使用前，把这三处一起归零，让 release-please 按首次发布处理
-（首个版本由 `initial-version` 决定，默认 `0.1.0`）：
+新建仓库后，删掉该文件并提交到 `dev` 即可启用发版：
 
 ```sh
-printf '0.0.0\n' > version.txt
-printf '{\n  ".": "0.0.0"\n}\n' > .release-please-manifest.json
-# 若项目有 package.json，也同步它的 version
+git rm .template-mode
+git commit -m "chore: leave template mode"
 ```
+
+首个版本由 `release-please-config.json` 的 `initial-version` 决定（默认 `0.1.0`）。
+
+> **为什么不能只把版本号改成 0.0.0 了事**：`version.txt` 和 manifest 记录的是
+> 「这条分支上最后一个已发布版本」。如果仓库已经有过 tag，却把 manifest 改成
+> `0.0.0`，release-please 会拿 `0.0.0` 去比对所有 tag，全部对不上，于是判定
+> 「从未发布」并重新从 `initial-version` 推算，最终与已存在的 tag 冲突、打 tag 失败。
+> 因此「固定 0.0.0」必须和「停止发版」同时成立，这正是模板模式的用途。
 
 ### 2.4 合并策略（必须）
 
@@ -245,7 +255,8 @@ git log --oneline -5 main
 | 现象 | 原因 |
 |---|---|
 | 没有出现版本 PR | `dev` 上只有 docs/chore 等提交，属预期 |
-| 版本 PR 合并后没有 tag | 从未正确初始化版本号（见 §2.3） |
+| 什么都不发布、也不提升 | 仓库仍在模板模式，`.template-mode` 存在（见 §2.3） |
+| 版本 PR 合并后没有 tag | 版本文件与已发布 tag 不一致，见 §2.3 的说明 |
 | PR 拿不到 `type:` 标签 | PR 标题不符合 Conventional Commits |
 | 提升 PR 没有自动合并 | `main` 禁止 merge commit，或存在无法通过的状态检查 |
 | 提升失败并列出 main 独有提交 | 走 §4 的分叉保护 |
