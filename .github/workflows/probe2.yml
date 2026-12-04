@@ -1,0 +1,10 @@
+name: probe2
+on:
+  pull_request_target:
+    types: [synchronize]
+    branches: [dev]
+jobs:
+  t:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "probe2 ran"
