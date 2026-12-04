@@ -22,7 +22,7 @@ English version: [README.md](README.md).
 
 | 阶段 | 触发 | 谁来做 |
 |---|---|---|
-| 打标签 | 对 `dev` 提 PR | `pr-labels.yml` 自动打 `type: <type>` |
+| 打标签 | 对 `dev` 提 PR | `pr-labels.yml` 自动打类型标签（`feat` / `fix` / ...） |
 | 累积版本 PR | push 到 `dev` | `release-please.yml` 维护 draft 版本 PR |
 | 发版 | 合并版本 PR | 同上 → release-please 打 tag + 建 Release |
 | 落地 main | 版本 PR 合并后 | `promote.yml` 自动开 `dev → main` PR 并合并 |
@@ -259,7 +259,7 @@ git log --oneline -5 main
 | 没有出现版本 PR | `dev` 上只有 docs/chore 等提交，属预期 |
 | 什么都不发布、也不提升 | 仓库仍在模板模式，`.template-mode` 存在（见 §2.3） |
 | 版本 PR 合并后没有 tag | 版本文件与已发布 tag 不一致，见 §2.3 的说明 |
-| PR 拿不到 `type:` 标签 | PR 标题不符合 Conventional Commits |
+| PR 拿不到类型标签 | PR 标题不符合 Conventional Commits |
 | 提升 PR 没有自动合并 | `main` 禁止 merge commit，或存在无法通过的状态检查 |
 | 提升失败并列出 main 独有提交 | 走 §4 的分叉保护 |
 
