@@ -25,7 +25,7 @@ up branch protection.
 
 | Stage | Trigger | Handled by |
 |---|---|---|
-| Labeling | PR opened against `dev` | `pr-labels.yml` applies `type: <type>` |
+| Labeling | PR opened against `dev` | `pr-labels.yml` applies a type label (`feat` / `fix` / ...) |
 | Accumulating a release PR | push to `dev` | `release-please.yml` maintains a draft release PR |
 | Releasing | merging the release PR | Same workflow → release-please tags + creates GitHub Release |
 | Landing on main | after the release PR merges | `promote.yml` opens a `dev → main` PR and merges it |
@@ -280,7 +280,7 @@ git log --oneline -5 main
 | No release PR appears | `dev` only received docs/chore commits — expected |
 | Nothing is released or promoted | The repository is still in template mode (`.template-mode` exists), see §2.3 |
 | No tag after merging the release PR | Version files disagree with published tags, see the note in §2.3 |
-| PR gets no `type:` label | The PR title is not a Conventional Commit |
+| PR gets no type label | The PR title is not a Conventional Commit |
 | The promotion PR does not auto-merge | `main` forbids merge commits, or requires checks that cannot pass |
 | Promotion fails and lists main-only commits | Divergence protection, see §4 |
 
